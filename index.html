@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>臺鐵工程管理費計算機 by CY</title>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        body { font-family: sans-serif; padding: 20px; }
+        table { border-collapse: collapse; margin-bottom: 10px; }
+        th, td { border: 1px solid black; padding: 5px; vertical-align: middle; }
+        input[type="number"] { width: 150px; }
+        .group-box { border: 1px solid black; padding: 10px; margin-bottom: 15px; }
+        .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+        
+        /* Modal Styles */
+        .modal-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5); display: flex; justify-content: center; align-items: center;
+        }
+        .modal-content {
+            background: white; padding: 20px; border: 2px solid black;
+            max-width: 800px; max-height: 90vh; overflow: auto;
+        }
+        .copy-area {
+            width: 100%; height: 60px; font-family: monospace; margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="root"></div>
+
+<script type="text/babel">
+
+    // --- 資料結構 ---
+    const DATA_CONFIG = {
+        architectural: {
+            name: "建築案",
+            thresholds: [5000000, 25000000, 100000000, 500000000],
+            labels: ["500萬以下", "500萬~2500萬", "2500萬~1億", "1億~5億", "5億以上"],
+            rates: {
+                fullCommission: [3, 1.5, 1, 0.7, 0.5],
+                designOnly:     [4.26, 2.58, 1.9, 1.42, 1.004],
+                superviseOnly:  [4.54, 2.82, 2.1, 1.58, 1.116],
+                noCommission:   [5.8, 3.9, 3, 2.3, 1.62]
+            }
+        },
+        civil: {
+            name: "非建築案",
+            thresholds: [5000000, 10000000, 25000000, 50000000, 100000000, 500000000],
+            labels: ["500萬以下", "500萬~1000萬", "1000萬~2500萬", "2500萬~5000萬", "5000萬~1億", "1億~5億", "5億以上"],
+            rates: {
+                fullCommission: [3, 1.5, 1.5, 1, 1, 0.7, 0.5],
+                designOnly:     [4.2, 2.7, 2.55, 2.05, 1.9, 1.45, 1.16],
+                superviseOnly:  [4.53, 3.03, 2.85, 2.35, 2.17, 1.69, 1.37],
+                noCommission:   [5.73, 4.23, 3.9, 3.4, 3.07, 2.44, 2.03]
+            }
+        }
+    };
+
+    const COMMISSION_LABELS = {
+        fullCommission: '委設委監',
+        designOnly: '委託設計',
+        superviseOnly: '委託監造',
+        noCommission: '非委託'
+    };
+
+    // --- 費率表視窗 ---
+    function RateModal({ isOpen, onClose }) {
+        if (!isOpen) return null;
+        return (
+            <div className="modal-overlay" onClick={onClose}>
+                <div className="modal-content" onClick={e => e.stopPropagation()}>
+                    <h3>工程管理費費率表 (%)</h3>
+                    <button onClick={onClose} style={{marginBottom:'10px'}}>關閉視窗</button>
+                    
+                    <hr/>
+                    <h4>建築案</h4>
+                    <table border="1">
+                        <thead>
+                            <tr style={{background:'#eee'}}>
+                                <th>級距金額</th>
+                                <th>委設委監</th><th>委託設計</th><th>委託監造</th><th>非委託</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {DATA_CONFIG.architectural.labels.map((label, i) => (
+                                <tr key={i}>
+                                    <td>{label}</td>
+                                    <td>{DATA_CONFIG.architectural.rates.fullCommission[i]}</td>
+                                    <td>{DATA_CONFIG.architectural.rates.designOnly[i]}</td>
+                                    <td>{DATA_CONFIG.architectural.rates.superviseOnly[i]}</td>
+                                    <td>{DATA_CONFIG.architectural.rates.noCommission[i]}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+
+                    <br/>
+                    <h4>非建築案</h4>
+                    <table border="1">
+                        <thead>
+                            <tr style={{background:'#eee'}}>
+                                <th>級距金額</th>
+                                <th>委設委監</th><th>委託設計</th><th>委託監造</th><th>非委託</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {DATA_CONFIG.civil.labels.map((label, i) => (
+                                <tr key={i}>
+                                    <td>{label}</td>
+                                    <td>{DATA_CONFIG.civil.rates.fullCommission[i]}</td>
+                                    <td>{DATA_CONFIG.civil.rates.designOnly[i]}</td>
+                                    <td>{DATA_CONFIG.civil.rates.superviseOnly[i]}</td>
+                                    <td>{DATA_CONFIG.civil.rates.noCommission[i]}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        );
+    }
+
+    function App() {
+        const [category, setCategory] = React.useState('architectural');
+        const [commissionType, setCommissionType] = React.useState('noCommission');
+        const [costs, setCosts] = React.useState({c011:'', c02:'', c03:'', c04:'', c05:''});
+        const [showModal, setShowModal] = React.useState(false);
+
+        const handleCostChange = (key, val) => {
+            setCosts(prev => ({ ...prev, [key]: val }));
+        };
+
+        const getNumber = (key) => parseFloat(costs[key]) || 0;
+
+        const calculate = () => {
+            const total = getNumber('c011') + getNumber('c02') + getNumber('c03') + getNumber('c04') + getNumber('c05');
+            const config = DATA_CONFIG[category];
+            const rates = config.rates[commissionType];
+            const thresholds = config.thresholds;
+            
+            let remaining = total;
+            let feeTotal = 0;
+            let details = [];
+            let excelParts = [];
+            let prevThreshold = 0;
+
+            for (let i = 0; i < rates.length; i++) {
+                if (remaining <= 0) break;
+                
+                const isLast = i === rates.length - 1;
+                const currentThreshold = isLast ? Infinity : thresholds[i];
+                const limit = currentThreshold - prevThreshold;
+                
+                let tierAmount = (remaining > limit) ? limit : remaining;
+
+                if (tierAmount > 0) {
+                    const rate = rates[i];
+                    const feeRaw = tierAmount * (rate / 100);
+                    
+                    details.push({
+                        label: config.labels[i],
+                        amount: tierAmount,
+                        rate: rate,
+                        fee: feeRaw
+                    });
+
+                    // 產生Excel字串: 1. 去除小數點後無意義的0 2. 避免科學記號 3. 不加逗號
+                    const amountStr = Number(tierAmount).toString(); 
+                    excelParts.push(`${amountStr}*${rate}%`);
+
+                    feeTotal += feeRaw;
+                    remaining -= tierAmount;
+                }
+                prevThreshold = currentThreshold;
+            }
+
+            const finalFee = Math.round((feeTotal + Number.EPSILON) * 100) / 100;
+            const excelFormula = excelParts.length > 0 ? "=" + excelParts.join("+") : "";
+
+            return { total, feeTotal: finalFee, details, excelFormula };
+        };
+
+        const result = calculate();
+
+        return (
+            <div style={{ maxWidth: '800px', margin: '0 auto' }}>
+                <div className="header-row">
+                    <h2>台鐵工程管理費計算機</h2>
+                    <button onClick={() => setShowModal(true)}>查看費率表</button>
+                </div>
+
+                <div className="group-box">
+                    <strong>一、工程類別：</strong><br/>
+                    <label><input type="radio" name="cat" checked={category==='architectural'} onChange={()=>setCategory('architectural')} /> 1. 建築</label>
+                    &nbsp;&nbsp;
+                    <label><input type="radio" name="cat" checked={category==='civil'} onChange={()=>setCategory('civil')} /> 2. 非建築</label>
+                </div>
+
+                <div className="group-box">
+                    <strong>二、是否委託：</strong><br/>
+                    {Object.entries(COMMISSION_LABELS).map(([k, v], i) => (
+                        <span key={k}>
+                            <label>
+                                <input type="radio" name="comm" checked={commissionType===k} onChange={()=>setCommissionType(k)} />
+                                {i+1}. {v}
+                            </label>
+                            &nbsp;&nbsp;
+                        </span>
+                    ))}
+                </div>
+
+                <div className="group-box">
+                    <strong>三、費用輸入：</strong>
+                    <table border="1" style={{width:'100%'}}>
+                        <tbody>
+                            {[
+                                {k:'c011', n:'011 包工費'},
+                                {k:'c02', n:'02 自辦工費'},
+                                {k:'c03', n:'03 自購材料'},
+                                {k:'c04', n:'04 路購材料'},
+                                {k:'c05', n:'05 路備材料'}
+                            ].map(item => (
+                                <tr key={item.k}>
+                                    <td style={{width:'150px'}}>{item.n}</td>
+                                    <td>
+                                        <input 
+                                            type="number" 
+                                            step="any" 
+                                            value={costs[item.k]} 
+                                            onChange={e => handleCostChange(item.k, e.target.value)}
+                                        />
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+
+                <hr/>
+
+                <div>
+                    <h3>計算結果</h3>
+                    <p>
+                        工程結算總價：{result.total.toFixed(2)} <br/>
+                        <strong>管理費總計：{result.feeTotal.toFixed(2)}</strong>
+                    </p>
+
+                    <br/>
+                    <strong>Excel 計算式：</strong><br/>
+                    <textarea 
+                        className="copy-area" 
+                        readOnly 
+                        value={result.excelFormula}
+                        onClick={e => e.target.select()} 
+                    />
+                    
+                    {result.details.length > 0 && (
+                        <>
+                            <br/><br/>
+                            <strong>計算明細表：</strong>
+                            <table border="1" style={{width:'100%'}}>
+                                <thead>
+                                    <tr style={{background:'#eee'}}>
+                                        <th>級距</th>
+                                        <th>金額</th>
+                                        <th>費率 (%)</th>
+                                        <th>管理費</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {result.details.map((d, i) => (
+                                        <tr key={i}>
+                                            <td>{d.label}</td>
+                                            <td>{d.amount}</td>
+                                            <td>{d.rate}%</td>
+                                            <td>{d.fee.toFixed(2)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </>
+                    )}
+                </div>
+
+                <RateModal isOpen={showModal} onClose={() => setShowModal(false)} />
+            </div>
+        );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+
+</script>
+
+</body>
+</html>
